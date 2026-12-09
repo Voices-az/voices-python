@@ -72,6 +72,7 @@ def _wait_op(project_id: int, interval: float, timeout: Optional[float],
         lambda t: t.status.id == ProjectStatusCode.REJECTED,
         interval=interval, timeout=timeout, on_progress=on_progress, what="recognition",
         request_id=request_id, project_id=int(project_id), delay_first=delay_first,
+        fast_start=True,
     )
     return result
 
@@ -230,7 +231,9 @@ class STT(SyncResource):
             filename: Name to send for ``file`` when it is bytes or a nameless stream.
             wait: ``False`` returns a :class:`~voices_az.types.Recognition` right after
                 queueing; call :meth:`wait` with its ``project_id`` later.
-            poll_interval: Seconds between polls (at least 2).
+            poll_interval: Seconds between polls (at least 2). With the default of 2 the
+                first 15 seconds are polled once a second, as the API allows; a larger
+                value is used from the start.
             wait_timeout: Give up waiting after this many seconds; ``None`` waits
                 indefinitely.
             on_progress: Called with every polled :class:`~voices_az.types.Transcript`.

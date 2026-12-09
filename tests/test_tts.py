@@ -47,8 +47,8 @@ def test_synthesize_waits_for_the_result(client, api, fake_time):
     assert result.blocks[0].end == 7.44
     assert poll.call_count == 3
     assert seen == [10, 60, None]
-    # Never polls faster than every 2 seconds, and waits before the first poll.
-    assert fake_time.sleeps == [2.0, 2.0, 2.0]
+    # Waits before the first poll; a fresh run is polled once a second.
+    assert fake_time.sleeps == [1.0, 1.0, 1.0]
     body = json.loads(start.calls.last.request.content)
     assert body == {"text": "Salam, dünya!", "language_id": 6, "voice_id": 41, "speed": 1}
 
@@ -131,6 +131,13 @@ def test_synthesis_timeout(client, api, fake_time):
     assert exc.value.last.percentage == 5
     assert sum(fake_time.sleeps) <= 10
     assert poll.call_count == 3
+
+
+def test_polling_is_once_a_second_for_15_seconds_then_every_2(client, api, fake_time):
+    api.post(SYNTH).mock(return_value=ok({"request_id": RID, "project": 77}))
+    api.get(POLL).mock(side_effect=[ok({"status": "IN_PROGRESS"})] * 17 + [ok(COMPLETED)])
+    client.tts.synthesize("Salam")
+    assert fake_time.sleeps == [1.0] * 15 + [2.0, 2.0, 2.0]
 
 
 def test_wait_without_timeout_and_with_custom_interval(client, api, fake_time):

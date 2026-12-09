@@ -119,7 +119,9 @@ class Client(_BaseClient):
         language: ``az``, ``en``, ``ru`` or ``tr`` - language of the API's human-readable
             messages (``Accept-Language``). Ids and enum values are not affected.
         poll_interval: Seconds between status polls in the ``wait`` helpers (at least 2,
-            as the API asks).
+            as the API asks). With the default of 2, text-to-speech and speech-to-text
+            waits poll once a second during their first 15 seconds, which the API allows;
+            a larger value is used from the start.
         http_client: An :class:`httpx.Client` to use instead of the client's own (for
             proxies, custom TLS, ...). It is not closed by :meth:`close`.
 

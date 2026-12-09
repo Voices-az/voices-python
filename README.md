@@ -265,6 +265,9 @@ idempotency key there.
 
 - The `wait` helpers poll every 2 seconds (`poll_interval`, never less) and give up after
   `wait_timeout` seconds (`None` waits indefinitely). `on_progress` receives every status.
+  Text-to-speech and speech-to-text waits poll once a second during their first 15
+  seconds, as the API allows, so a short text comes back sooner; a `poll_interval` above 2
+  is used from the start.
 - The API allows 60 requests a minute and 5000 a day per key.
 - Files are kept for 6 months after the last activity on a project (30 days for a dubbing
   project that was only previewed). Afterwards the project still exists but its file calls

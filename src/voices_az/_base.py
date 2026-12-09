@@ -38,8 +38,11 @@ from .exceptions import (
 DEFAULT_BASE_URL = "https://voices.az/api"
 DEFAULT_TIMEOUT = httpx.Timeout(120.0, connect=10.0)
 DEFAULT_MAX_RETRIES = 2
-#: The API asks clients not to poll more often than once every 2 seconds.
+#: The API asks clients not to poll more often than once every 2 seconds ...
 MIN_POLL_INTERVAL = 2.0
+#: ... except during the first 15 seconds of a run, when once a second is allowed.
+FAST_POLL_INTERVAL = 1.0
+FAST_POLL_WINDOW = 15.0
 #: A ``Retry-After`` longer than this is not waited out silently; the error is raised.
 MAX_RETRY_WAIT = 60.0
 SUPPORTED_LANGUAGES = ("az", "en", "ru", "tr")

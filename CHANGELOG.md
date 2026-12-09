@@ -16,6 +16,11 @@ without it work against any API version.
   `Synthesis.export_error` holds the reason. All four are `None` for a run started without
   the flag.
 
+- Text-to-speech and speech-to-text waits poll once a second during their first 15
+  seconds (the API now allows it), then every `poll_interval` seconds as before - a short
+  text comes back sooner. A `poll_interval` above 2 is used from the start. Dubbing waits
+  are unchanged.
+
 API notes, no SDK change needed:
 
 - While the files of a text-to-speech run are being put together `percentage` stops at

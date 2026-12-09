@@ -246,16 +246,28 @@ def poll_op(
     request_id: Optional[str] = None,
     project_id: Optional[int] = None,
     delay_first: bool = False,
+    fast_start: bool = False,
 ) -> Op[S]:
     """Poll ``fetch`` every ``interval`` seconds until the parsed state is done or failed.
+
+    ``fast_start`` polls once a second during the first 15 seconds of the wait, as the API
+    allows for a fresh run - unless the caller asked for a slower pace than the minimum,
+    which is then kept from the start.
 
     Raises :class:`JobFailedError` on failure and :class:`TimeoutError` once ``timeout``
     seconds have passed without a final state. ``timeout=None`` waits indefinitely.
     """
+    from .._base import FAST_POLL_INTERVAL, FAST_POLL_WINDOW, MIN_POLL_INTERVAL
+
+    fast = fast_start and interval <= MIN_POLL_INTERVAL
+
+    def pace(elapsed: float) -> float:
+        return FAST_POLL_INTERVAL if fast and elapsed < FAST_POLL_WINDOW else interval
+
     started = yield Now()
     last: Optional[S] = None
     if delay_first:
-        yield Sleep(interval)
+        yield Sleep(pace(0.0))
     while True:
         data = yield fetch()
         last = parse(data)
@@ -269,13 +281,14 @@ def poll_op(
         if is_done(last):
             return last
         now = yield Now()
-        if timeout is not None and (now - started) + interval > timeout:
+        pause = pace(now - started)
+        if timeout is not None and (now - started) + pause > timeout:
             raise TimeoutError(
                 f"The {what} did not finish within {timeout:g} seconds; it is still running "
                 "on the server and can be waited for again.",
                 request_id=request_id, project_id=project_id, last=last,
             )
-        yield Sleep(interval)
+        yield Sleep(pause)
 
 
 def _status_text(state: Any) -> Optional[str]:

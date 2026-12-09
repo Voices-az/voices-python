@@ -66,7 +66,7 @@ async def test_async_synthesize_waits(aclient, api, fake_time):
     ])
     result = await aclient.tts.synthesize("Salam")
     assert result.is_completed and result.preview_url == "https://x/p.mp3"
-    assert fake_time.sleeps == [2.0, 2.0]
+    assert fake_time.sleeps == [1.0, 1.0]
 
 
 async def test_async_language_codes(aclient, api):

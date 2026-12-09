@@ -73,6 +73,7 @@ def _wait_op(request_id: str, project_id: Optional[int], interval: float,
         lambda s: s.status == JobStatus.FAILED,
         interval=interval, timeout=timeout, on_progress=on_progress, what="synthesis",
         request_id=request_id, project_id=project_id, delay_first=delay_first,
+        fast_start=True,
     )
     return result
 
@@ -240,7 +241,9 @@ class TTS(SyncResource):
             speed: ``1``, ``1.5``, ``2``, ``2.5`` or ``3``.
             wait: ``False`` returns right after queueing (``status == "IN_PROGRESS"``);
                 use :meth:`wait` later.
-            poll_interval: Seconds between polls (at least 2).
+            poll_interval: Seconds between polls (at least 2). With the default of 2 the
+                first 15 seconds are polled once a second, as the API allows; a larger
+                value is used from the start.
             wait_timeout: Give up waiting after this many seconds
                 (:class:`voices_az.TimeoutError`); ``None`` waits indefinitely.
             on_progress: Called with every polled :class:`~voices_az.types.Synthesis`.

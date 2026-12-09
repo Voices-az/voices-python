@@ -57,7 +57,7 @@ def test_recognize_file_and_wait(client, api, tmp_path, fake_time):
     assert transcript.language.code == "az"
     assert transcript.project.id == 6103
     assert progress == [40, 100]
-    assert fake_time.sleeps == [2.0, 2.0]
+    assert fake_time.sleeps == [1.0, 1.0]
 
     request = start.calls.last.request
     assert request.headers["Content-Type"].startswith("multipart/form-data")
