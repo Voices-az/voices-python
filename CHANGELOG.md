@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.4.0 - 2026-12-09
+
+Follows the Voices.az API update of 2026-12-09: the audio of a text-to-speech run can be
+exported the moment it is ready. The new flag is sent only when you pass it, so calls
+without it work against any API version.
+
+- `tts.synthesize(export=True)`: the finished result carries the downloadable file, and no
+  separate `tts.export()` call is needed. **This charges the balance**, by the same rules
+  as `tts.export()`; polling the same run again returns the same file and does not charge
+  twice.
+- `Synthesis.file`, `Synthesis.free` and `Synthesis.outdated` - what `tts.export()`
+  returns, filled for a run started with `export=True`. When the export is refused (for
+  example the balance is too low) the run is still `COMPLETED`, `file` is `None` and
+  `Synthesis.export_error` holds the reason. All four are `None` for a run started without
+  the flag.
+
+API notes, no SDK change needed:
+
+- While the files of a text-to-speech run are being put together `percentage` stops at
+  95; a run is finished when its status is `COMPLETED`, which is what the `wait` helpers
+  have always checked.
+- Every started minute of audio is charged as a whole minute.
+
 ## 0.3.0 - 2026-11-25
 
 Follows the Voices.az API update of 2026-11-25: emotions on text-to-speech blocks. The new

@@ -82,7 +82,8 @@ def _synthesize_op(state: Any, text: str, voice: Optional[VoiceInput],
                    interval: float, timeout: Optional[float],
                    on_progress: Optional[ProgressCallback],
                    idempotency_key: Optional[str], emotion: Optional[str] = None,
-                   emotion_strength: Optional[int] = None) -> Op[Synthesis]:
+                   emotion_strength: Optional[int] = None,
+                   export: bool = False) -> Op[Synthesis]:
     if not isinstance(text, str) or not text.strip():
         raise ValueError("text must be a non-empty string")
     strength = _strength(emotion_strength)
@@ -90,7 +91,9 @@ def _synthesize_op(state: Any, text: str, voice: Optional[VoiceInput],
     data = yield Call(
         "POST", f"/services/{SERVICE}/synthesize",
         json={"text": text, "language_id": language_id, "voice_id": voice_id_of(voice),
-              "speed": _speed(speed), "emotion": emotion, "emotion_strength": strength},
+              "speed": _speed(speed), "emotion": emotion, "emotion_strength": strength,
+              # Sent only when asked for, so older servers see the request they know.
+              "export": True if export else None},
         idempotency_key=new_idempotency_key(idempotency_key),
     )
     data = data if isinstance(data, Mapping) else {}
@@ -218,14 +221,15 @@ class TTS(SyncResource):
         idempotency_key: Optional[str] = None,
         emotion: Optional[str] = None,
         emotion_strength: Optional[int] = None,
+        export: bool = False,
     ) -> Synthesis:
         """Synthesize ``text`` and (by default) wait for the result.
 
         Creates a project, queues the synthesis and polls it until it is ``COMPLETED``.
         The returned :class:`~voices_az.types.Synthesis` carries ``preview_url`` - a
-        listening copy - and ``project_id``. Nothing is charged here: to get the
-        downloadable file, call :meth:`download` (or :meth:`export`), which charges the
-        balance.
+        listening copy - and ``project_id``. Nothing is charged here unless you pass
+        ``export=True``: to get the downloadable file, call :meth:`download` (or
+        :meth:`export`), which charges the balance.
 
         Args:
             text: Up to 7000 characters. May contain the inline tags ``[PAUSE=1.5]``,
@@ -248,6 +252,14 @@ class TTS(SyncResource):
             emotion_strength: ``1`` weak (the default), ``2`` medium or ``3`` strong
                 (:class:`~voices_az.types.EmotionStrength`); used together with
                 ``emotion``. The price does not change.
+            export: ``True`` exports the audio the moment it is ready: the ``COMPLETED``
+                result then carries ``file`` (the downloadable MP3), ``free`` and
+                ``outdated``, and no separate :meth:`export` call is needed. **This
+                charges the balance**, by the same rules as :meth:`export`; polling the
+                run again returns the same file and does not charge twice. When the
+                export is refused (for example the balance is too low) the result is
+                still ``COMPLETED`` with ``file`` ``None`` and the reason in
+                ``export_error``. Not sent when ``False``.
 
         Raises:
             ContentPolicyError: The text was refused.
@@ -259,7 +271,7 @@ class TTS(SyncResource):
         return self._run(_synthesize_op(
             self._client._state, text, voice, language, speed, wait,
             interval_of(poll_interval, self._poll_interval), wait_timeout, on_progress,
-            idempotency_key, emotion, emotion_strength,
+            idempotency_key, emotion, emotion_strength, export,
         ))
 
     def get_response(self, request_id: str) -> Synthesis:
@@ -428,12 +440,13 @@ class AsyncTTS(AsyncResource):
         idempotency_key: Optional[str] = None,
         emotion: Optional[str] = None,
         emotion_strength: Optional[int] = None,
+        export: bool = False,
     ) -> Synthesis:
         """See :meth:`TTS.synthesize`."""
         return await self._run(_synthesize_op(
             self._client._state, text, voice, language, speed, wait,
             interval_of(poll_interval, self._poll_interval), wait_timeout, on_progress,
-            idempotency_key, emotion, emotion_strength,
+            idempotency_key, emotion, emotion_strength, export,
         ))
 
     async def get_response(self, request_id: str) -> Synthesis:

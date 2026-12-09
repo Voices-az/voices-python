@@ -356,6 +356,39 @@ def test_update_block_emotion_keep_set_clear_and_strength(client, api):
             "text": "Kədərli", "speed": 1, "voice_id": 41, "emotion": None}
 
 
+def test_synthesize_with_export_returns_the_file_with_the_result(client, api):
+    start = api.post(SYNTH).mock(return_value=ok({"request_id": RID, "project": 9}))
+    api.get(f"/services/text-to-speech/get-response/{RID}").mock(side_effect=[
+        ok({"status": "IN_PROGRESS", "percentage": 95}),
+        ok({"status": "COMPLETED", "preview_url": "https://s/p.mp3", "duration": 3.1,
+            "file": "https://s/clean.mp3", "free": False, "outdated": False}),
+    ])
+    done = client.tts.synthesize("Salam", export=True)
+    assert json.loads(start.calls.last.request.content) == {"text": "Salam", "export": True}
+    assert done.is_completed and done.project_id == 9
+    assert done.file == "https://s/clean.mp3"
+    assert done.free is False and done.outdated is False and done.export_error is None
+
+
+def test_a_refused_export_keeps_the_result_completed(client, api):
+    api.post(SYNTH).mock(return_value=ok({"request_id": RID, "project": 9}))
+    api.get(f"/services/text-to-speech/get-response/{RID}").mock(return_value=ok(
+        {"status": "COMPLETED", "preview_url": "https://s/p.mp3", "file": None,
+         "export_error": "Insufficient balance."}))
+    done = client.tts.synthesize("Salam", export=True)
+    assert done.is_completed and done.file is None
+    assert done.export_error == "Insufficient balance."
+
+
+def test_without_the_export_flag_nothing_about_it_is_sent(client, api):
+    start = api.post(SYNTH).mock(return_value=ok({"request_id": RID, "project": 9}))
+    api.get(f"/services/text-to-speech/get-response/{RID}").mock(return_value=ok(
+        {"status": "COMPLETED", "preview_url": "https://s/p.mp3"}))
+    done = client.tts.synthesize("Salam", export=False)
+    assert json.loads(start.calls.last.request.content) == {"text": "Salam"}
+    assert done.file is None and done.free is None and done.outdated is None
+
+
 def test_synthesize_with_an_emotion(client, api):
     start = api.post(SYNTH).mock(return_value=ok({"request_id": RID, "project": 1}))
     client.tts.synthesize("Salam", voice=58, emotion="whisper", emotion_strength=1,

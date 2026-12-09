@@ -61,6 +61,17 @@ with voices_az.Client() as client:
     client.tts.download(result.project_id, "salam.mp3")
 ```
 
+To get the file in one call, pass `export=True`: the audio is exported the moment it is
+ready and the result carries the link. This charges the balance, like `export()`:
+
+```python
+    result = client.tts.synthesize("Salam!", language="az", export=True)
+    if result.file:
+        print(result.file)          # the downloadable MP3
+    else:
+        print(result.export_error)  # for example, the balance is too low
+```
+
 `synthesize()` queues the text and polls until the audio is ready (`wait=False` returns
 right away; call `client.tts.wait(request_id)` later). The text may contain inline tags:
 `[PAUSE=1.5]`, `[LAUGH]`, `[SIGH]`, `[UHM]`, `[SHH]`.

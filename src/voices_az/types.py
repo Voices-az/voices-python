@@ -455,6 +455,12 @@ class Synthesis:
     ``preview_url`` is set once ``status`` is ``COMPLETED``. It is the listening copy;
     the downloadable file is obtained with ``client.tts.export()`` /
     ``client.tts.download()``, which charge the balance.
+
+    A run started with ``synthesize(export=True)`` is exported as soon as it completes:
+    ``file`` is then the downloadable MP3, ``free`` tells whether the account's one-time
+    free download paid for it, and ``outdated`` whether the project was edited after this
+    audio was made. A refused export leaves ``file`` ``None`` and puts the reason in
+    ``export_error``. All four stay ``None`` for a run started without the flag.
     """
 
     request_id: str
@@ -464,6 +470,10 @@ class Synthesis:
     preview_url: Optional[str] = None
     duration: Optional[float] = None
     blocks: List[SynthesisBlock] = field(default_factory=list)
+    file: Optional[str] = None
+    free: Optional[bool] = None
+    outdated: Optional[bool] = None
+    export_error: Optional[str] = None
     raw: Dict[str, Any] = field(default_factory=dict, repr=False)
 
     @property
@@ -504,6 +514,10 @@ class Synthesis:
             preview_url=data.get("preview_url"),
             duration=_float(data.get("duration")),
             blocks=blocks,
+            file=data.get("file"),
+            free=data.get("free"),
+            outdated=data.get("outdated"),
+            export_error=data.get("export_error"),
             raw=dict(data),
         )
 
