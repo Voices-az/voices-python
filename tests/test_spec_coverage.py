@@ -170,6 +170,9 @@ def template_regex(path: str) -> str:
 def responder(request: httpx.Request) -> httpx.Response:
     if request.url.path.endswith("/languages"):
         return httpx.Response(200, json={"success": True, "data": {"languages": LANGUAGES}})
+    if "/text-to-speech/generate/" in request.url.path:
+        # A run was started; without an id the client reads the project instead.
+        return httpx.Response(200, json={"success": True, "data": {"request_id": "run-1"}})
     return httpx.Response(200, json={"success": True, "message": "ok", "data": {}})
 
 

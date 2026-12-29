@@ -491,11 +491,31 @@ def test_premium_voice_unavailable(client, api):
 
 
 @pytest.mark.parametrize("wait", [True, False])
-def test_generate_of_an_unchanged_project_is_completed_at_once(client, api, wait):
+def test_generate_of_an_unchanged_project_is_completed_at_once(client, api, wait, fake_time):
     # Nothing changed since the last run: the API starts none and answers request_id null.
     start = api.post("/services/text-to-speech/generate/77").mock(
         return_value=ok({"request_id": None}))
+    read = api.get("/services/text-to-speech/77").mock(return_value=ok({"project": {
+        "id": 77, "title": "News", "status": {"id": 3, "title": "Completed"},
+        "duration": 7.44, "body": {
+            "percentage": 100, "preview_url": "https://storage.voices.test/p77.mp3",
+            "preview_seconds": 7.44, "audio_outdated": False,
+            "blocks": [{"id": "0f2c", "text": "Salam", "sort_order": 1, "speed": 1,
+                        "preview_url": None, "start": 0, "end": 7.44, "duration": 7.44}]}}}))
     done = client.tts.generate(77, wait=wait)
     assert done.is_completed and done.request_id == "" and done.project_id == 77
-    assert done.percentage == 100
-    assert start.call_count == 1 and len(api.calls) == 1
+    assert done.percentage == 100 and done.duration == 7.44
+    assert done.preview_url == "https://storage.voices.test/p77.mp3"
+    assert done.preview_seconds == 7.44
+    assert [(b.block_id, b.end) for b in done.blocks] == [("0f2c", 7.44)]
+    assert done.file is None and done.free is None
+    assert start.call_count == 1 and read.call_count == 1 and fake_time.sleeps == []
+
+
+def test_generate_of_a_project_without_blocks_is_an_error(client, api):
+    api.post("/services/text-to-speech/generate/78").mock(return_value=ok({"request_id": None}))
+    api.get("/services/text-to-speech/78").mock(return_value=ok({"project": {
+        "id": 78, "title": "Empty", "status": {"id": 1, "title": "Draft"}, "duration": 0,
+        "body": {"percentage": 0, "preview_url": None, "blocks": []}}}))
+    with pytest.raises(voices_az.VoicesError, match="nothing to voice"):
+        client.tts.generate(78, wait=True)

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.5.3 - 2026-12-29
+
+Fixed:
+
+- `tts.generate()` on a project that was not changed since its last run now describes the
+  audio made before: `preview_url`, `duration` and `blocks` are filled (one more request, to
+  read the project). A project without blocks raises `VoicesError` and no longer reads as
+  `COMPLETED`.
+
 ## 0.5.2 - 2026-12-29
 
 Fixed:
