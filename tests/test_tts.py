@@ -488,3 +488,14 @@ def test_premium_voice_unavailable(client, api):
         client.tts.synthesize("Salam", voice=70)
     assert exc.value.type == "premium_voice_unavailable"
     assert exc.value.data["retry_at"].startswith("2026-12-29")
+
+
+@pytest.mark.parametrize("wait", [True, False])
+def test_generate_of_an_unchanged_project_is_completed_at_once(client, api, wait):
+    # Nothing changed since the last run: the API starts none and answers request_id null.
+    start = api.post("/services/text-to-speech/generate/77").mock(
+        return_value=ok({"request_id": None}))
+    done = client.tts.generate(77, wait=wait)
+    assert done.is_completed and done.request_id == "" and done.project_id == 77
+    assert done.percentage == 100
+    assert start.call_count == 1 and len(api.calls) == 1

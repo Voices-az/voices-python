@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.5.2 - 2026-12-29
+
+Fixed:
+
+- `tts.generate()` on a project that was not changed since its last run: the API starts no
+  new run, and the result is now `COMPLETED` at once with an empty `request_id`. Before,
+  `wait=True` raised `ValueError` and `wait=False` reported `IN_PROGRESS`.
+- `video_subtitles.recognise()` on a paid video whose files are not there yet now raises
+  `JobFailedError` when the new recognition fails. Before, it returned the video with its old
+  lines as if it had worked.
+- `meeting_minutes.create()` raises `JobFailedError` (`status == "none"`) when the recording
+  was recognised again while the minutes were being made. Before, it returned a `Meeting`
+  without minutes. Nothing is charged in that case.
+- `date=` of `meeting_minutes.create()` and `update()` takes a `datetime.datetime` as well:
+  its day is sent.
+
 ## 0.5.1 - 2026-12-29
 
 Fixed:

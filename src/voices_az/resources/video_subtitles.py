@@ -52,19 +52,26 @@ def _get_op(video_id: int, brief: bool = False) -> Op[SubtitleVideo]:
     return _video(data)
 
 
-def _delivered(video: SubtitleVideo, kind: Optional[str]) -> bool:
+def _delivered(video: SubtitleVideo, kind: Optional[str],
+               revision_before: Optional[int] = None) -> bool:
     """Is the result of this kind of job there, made from the present lines and look?"""
     if kind == "preview":
         return video.preview is not None and video.preview.current
     if kind == "full":
         return video.files is not None and video.files.current
-    # A paid video that could not be made yet stays "technical" through later jobs.
-    return (kind == "recognise" and video.status == SubtitleStatus.READY
-            and video.error is not None and video.error.code == "technical")
+    # A paid video that could not be made yet stays "technical" through later jobs, so the
+    # error says nothing about this recognition. New lines raise the revision; the same
+    # revision as before the start means that the recognition failed and the old lines stay.
+    if not (kind == "recognise" and video.status == SubtitleStatus.READY
+            and video.error is not None and video.error.code == "technical"):
+        return False
+    return (revision_before is None or video.revision is None
+            or video.revision > revision_before)
 
 
-def _raise_if_failed(video: SubtitleVideo, kind: Optional[str]) -> None:
-    if _delivered(video, kind):
+def _raise_if_failed(video: SubtitleVideo, kind: Optional[str],
+                     revision_before: Optional[int] = None) -> None:
+    if _delivered(video, kind, revision_before):
         return
     if video.error is not None or video.status == SubtitleStatus.FAILED:
         code = video.error.code if video.error is not None else SubtitleStatus.FAILED
@@ -75,21 +82,23 @@ def _raise_if_failed(video: SubtitleVideo, kind: Optional[str]) -> None:
 
 def _wait_op(video_id: int, interval: float, timeout: Optional[float],
              on_progress: Optional[ProgressCallback], kind: Optional[str] = None,
-             delay_first: bool = False) -> Op[SubtitleVideo]:
+             delay_first: bool = False,
+             revision_before: Optional[int] = None) -> Op[SubtitleVideo]:
     last = yield from poll_op(
         lambda: _get_call(video_id, brief=True), _video,
         lambda v: v.job is None, lambda v: False,
         interval=interval, timeout=timeout, on_progress=on_progress,
         what=f"work on video {int(video_id)}", delay_first=delay_first,
     )
-    _raise_if_failed(last, kind)
+    _raise_if_failed(last, kind, revision_before)
     result = yield from _get_op(video_id)
     return result
 
 
 def _started_op(data: Any, kind: str, video_id: Optional[int], wait: bool, interval: float,
                 timeout: Optional[float],
-                on_progress: Optional[ProgressCallback]) -> Op[SubtitleVideo]:
+                on_progress: Optional[ProgressCallback],
+                again: bool = False) -> Op[SubtitleVideo]:
     """The answer of a call that starts a job, or the video once the job is done."""
     video = _video(data)
     if not wait:
@@ -101,7 +110,8 @@ def _started_op(data: Any, kind: str, video_id: Optional[int], wait: bool, inter
         result = yield from _get_op(video_id)
     else:
         result = yield from _wait_op(video_id, interval, timeout, on_progress, kind,
-                                     delay_first=True)
+                                     delay_first=True,
+                                     revision_before=video.revision if again else None)
     return result
 
 
@@ -162,7 +172,7 @@ def _recognise_op(video_id: int, language: Optional[CodeInput], wait: bool, inte
                       json={"language": language_code_of(language)},
                       idempotency_key=new_idempotency_key(idempotency_key))
     result = yield from _started_op(data, "recognise", video_id, wait, interval, timeout,
-                                    on_progress)
+                                    on_progress, again=True)
     return result
 
 
@@ -332,7 +342,8 @@ class VideoSubtitles(SyncResource):
     ) -> SubtitleVideo:
         """Recognise the speech again, after a failure or in another ``language``. Free.
 
-        The new lines replace the present ones; if it fails, those stay.
+        The new lines replace the present ones; if it fails, those stay and
+        :class:`~voices_az.JobFailedError` is raised.
         """
         return self._run(_recognise_op(video_id, language, wait,
                                        interval_of(poll_interval, self._poll_interval),

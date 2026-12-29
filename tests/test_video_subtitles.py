@@ -214,12 +214,28 @@ def test_an_old_error_does_not_spoil_a_new_result(client, api):
     drawn = {"url": "https://s/p.mp4", "current": True}
     api.post(ONE + "/preview").mock(return_value=ok(job("preview", error=technical)))
     api.post(ONE + "/recognise").mock(return_value=ok(job("recognise", error=technical)))
-    api.get(ONE).mock(return_value=ok(video(error=technical, preview=drawn, paid=True)))
+    # New lines raise the revision: the recognition worked, the old error is not about it.
+    api.get(ONE).mock(return_value=ok(video(error=technical, preview=drawn, paid=True,
+                                            revision=5)))
     assert client.video_subtitles.preview(214).preview.current
     assert client.video_subtitles.recognise(214).error.code == "technical"
     with pytest.raises(voices_az.JobFailedError) as exc:
         client.video_subtitles.wait(214)
     assert exc.value.status == "technical"
+
+
+def test_a_failed_recognition_of_a_paid_video_without_files_is_reported(client, api):
+    technical = {"code": "technical", "message": "We are looking into it."}
+    api.post(ONE + "/recognise").mock(return_value=ok(job("recognise", error=technical)))
+    # The same revision as before the start: the old lines stayed, nothing new was made.
+    api.get(ONE).mock(return_value=ok(video(error=technical, paid=True)))
+    with pytest.raises(voices_az.JobFailedError) as exc:
+        client.video_subtitles.recognise(214)
+    assert exc.value.status == "technical" and exc.value.result.revision == 4
+    # An answer without a revision cannot be told apart: as before, it is returned.
+    api.post(ONE + "/recognise").mock(
+        return_value=ok(job("recognise", error=technical, revision=None)))
+    assert client.video_subtitles.recognise(214).error.code == "technical"
 
 
 def test_render_sends_the_price_and_waits(client, api):

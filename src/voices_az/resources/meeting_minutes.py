@@ -56,6 +56,15 @@ def _path(project_id: int) -> str:
     return f"/services/{SERVICE}/{int(project_id)}"
 
 
+def _day(date: Any) -> Optional[str]:
+    """The day only: the API refuses a date that carries a time."""
+    if date is None:
+        return None
+    if isinstance(date, datetime.datetime):
+        date = date.date()
+    return str(date)
+
+
 def _names(names: Mapping[int, Optional[str]]) -> Dict[str, Optional[str]]:
     return {str(speaker): name for speaker, name in names.items()}
 
@@ -72,7 +81,7 @@ def _get_op(project_id: int) -> Op[Meeting]:
 
 def _wait_op(project_id: int, interval: float, timeout: Optional[float],
              on_progress: Optional[ProgressCallback],
-             delay_first: bool = False) -> Op[Meeting]:
+             delay_first: bool = False, started: bool = False) -> Op[Meeting]:
     result = yield from poll_op(
         lambda: Call("GET", _path(project_id)), _meeting,
         lambda m: m.state != MeetingState.PROCESSING, lambda m: False,
@@ -84,6 +93,12 @@ def _wait_op(project_id: int, interval: float, timeout: Optional[float],
             "were not made: the balance no longer covered them when they were ready"
         raise JobFailedError(f"The minutes of project {int(project_id)} {why}. "
                              "Nothing was charged.", project_id=int(project_id),
+                             status=result.state, result=result)
+    if started and result.state == MeetingState.NONE:
+        # The run that was started is gone: the recording was recognised again meanwhile.
+        raise JobFailedError(f"The minutes of project {int(project_id)} were not made: its "
+                             "recording was recognised again meanwhile. Nothing was charged; "
+                             "start them again.", project_id=int(project_id),
                              status=result.state, result=result)
     return result
 
@@ -99,12 +114,13 @@ def _create_op(project_id: int, rights: bool, language: Optional[CodeInput],
                          "its participants know it is processed.")
     data = yield Call("POST", _path(project_id), json={
         "language": language_code_of(language), "title": title,
-        "date": str(date) if date is not None else None,
+        "date": _day(date),
         "names": _names(names) if names else None, "price": price_text(price), "rights": True,
     }, idempotency_key=new_idempotency_key(idempotency_key))
     if not wait:
         return _meeting(data)
-    result = yield from _wait_op(project_id, interval, timeout, on_progress, delay_first=True)
+    result = yield from _wait_op(project_id, interval, timeout, on_progress, delay_first=True,
+                                 started=True)
     return result
 
 
@@ -123,7 +139,7 @@ def _update_op(project_id: int, title: Optional[str], date: Any,
     if title is not None:
         fields["title"] = title
     if date is not _UNSET:
-        fields["date"] = str(date) if date is not None else None
+        fields["date"] = _day(date)
     if names is not None:
         fields["names"] = _names(names)
     if participants is not None:
@@ -225,8 +241,9 @@ class MeetingMinutes(SyncResource):
 
         Raises:
             InsufficientBalanceError: The balance does not cover the price.
-            JobFailedError: The run failed, or the balance no longer covered the minutes
-                when they were ready (``status == "unpaid"``). Nothing was charged.
+            JobFailedError: The run failed, the balance no longer covered the minutes
+                when they were ready (``status == "unpaid"``), or the recording was
+                recognised again meanwhile (``status == "none"``). Nothing was charged.
             TimeoutError: ``wait_timeout`` elapsed (the run continues on the server).
         """
         return self._run(_create_op(project_id, rights, language, title, date, names, price,

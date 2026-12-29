@@ -114,6 +114,29 @@ def test_a_run_without_minutes(client, api, state):
     assert exc.value.result.state == state
 
 
+def test_a_run_replaced_by_a_new_recognition(client, api):
+    api.post(ONE).mock(return_value=ok(meeting("processing", None)))
+    get = api.get(ONE).mock(return_value=ok(meeting("none", None)))
+    with pytest.raises(voices_az.JobFailedError, match="recognised again") as exc:
+        client.meeting_minutes.create(5830, rights=True)
+    assert exc.value.status == "none" and exc.value.result.minutes is None
+    # A bare wait() on a project that has no minutes is not a failure.
+    assert client.meeting_minutes.wait(5830).state == "none"
+    assert get.call_count == 2
+
+
+def test_a_datetime_is_sent_as_its_day(client, api):
+    moment = datetime.datetime(2026, 12, 25, 14, 30)
+    start = api.post(ONE).mock(return_value=ok(meeting()))
+    client.meeting_minutes.create(5830, rights=True, date=moment, wait=False)
+    assert json.loads(start.calls.last.request.content)["date"] == "2026-12-25"
+    change = api.route("PATCH", ONE).mock(return_value=ok(meeting()))
+    client.meeting_minutes.update(5830, date=moment)
+    assert json.loads(change.calls.last.request.content) == {"date": "2026-12-25"}
+    client.meeting_minutes.update(5830, date=None)
+    assert json.loads(change.calls.last.request.content) == {"date": None}
+
+
 def test_wait_timeout(client, api):
     api.get(ONE).mock(return_value=ok(meeting("processing", None)))
     with pytest.raises(voices_az.TimeoutError) as exc:

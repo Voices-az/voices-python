@@ -171,6 +171,10 @@ def _generate_op(project_id: int, wait: bool, interval: float, timeout: Optional
                       idempotency_key=new_idempotency_key(idempotency_key))
     data = data if isinstance(data, Mapping) else {}
     request_id = str(data.get("request_id") or "")
+    if not request_id:
+        # Nothing changed since the last run: the API starts no new one and names none.
+        return Synthesis(request_id="", status=JobStatus.COMPLETED,
+                         project_id=int(project_id), percentage=100, raw=dict(data))
     if not wait:
         return Synthesis(request_id=request_id, status=JobStatus.IN_PROGRESS,
                          project_id=int(project_id), percentage=0, raw=dict(data))
@@ -404,6 +408,10 @@ class TTS(SyncResource):
         idempotency_key: Optional[str] = None,
     ) -> Synthesis:
         """Queue a multi-block project. With ``wait=True``, poll until it completes.
+
+        When nothing was changed since the project's last run, no new run is started: the
+        result is ``COMPLETED`` at once with an empty ``request_id``, and the audio made
+        before stays the project's audio (:meth:`export` / :meth:`download`).
 
         With a premium voice in the project the balance has to cover one minute of it
         (:class:`~voices_az.InsufficientBalanceError` otherwise; nothing is charged here).
