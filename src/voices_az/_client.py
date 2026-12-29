@@ -234,7 +234,9 @@ class Client(_BaseClient):
             try:
                 files = [u.open() for u in uploads]
                 request = self._build_request(self._http, call, files)
-                response = self._http.send(request)
+                # The API never redirects. A caller's own http client may follow redirects,
+                # and the key must not travel to another host with one.
+                response = self._http.send(request, follow_redirects=False)
             except httpx.TransportError as exc:
                 if attempt < self.max_retries and should_retry_exception(exc, call, replayable):
                     self._sleep(backoff_delay(attempt) or 0.0)
@@ -380,7 +382,7 @@ class AsyncClient(_BaseClient):
             try:
                 files = [u.open() for u in uploads]
                 request = self._build_request(self._http, call, files)
-                response = await self._http.send(request)
+                response = await self._http.send(request, follow_redirects=False)
             except httpx.TransportError as exc:
                 if attempt < self.max_retries and should_retry_exception(exc, call, replayable):
                     await self._sleep(backoff_delay(attempt) or 0.0)

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.1 - 2026-12-29
+
+Fixed:
+
+- An API call no longer follows a redirect, also when you pass your own `http_client` with
+  `follow_redirects=True`. The API key is sent to the API host only. The default client
+  already behaved this way. Downloads of finished files are unchanged.
+
 ## 0.5.0 - 2026-12-29
 
 Two new services, and the already covered ones follow the Voices.az API of December 2026.

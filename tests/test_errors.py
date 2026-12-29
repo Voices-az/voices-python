@@ -25,7 +25,7 @@ from voices_az.exceptions import (
     VoicesError,
 )
 
-from .conftest import API_KEY, BASE, fail, ok
+from .conftest import API_KEY, BASE, SSL_CONTEXT, fail, ok
 
 # ----------------------------------------------------------------------------- envelope
 
@@ -313,3 +313,37 @@ def test_helpers_on_bad_numbers():
     assert _decimal_or_none("") is None
     assert _int_or_none("x") is None
     assert _int_or_none(None) is None
+
+
+def test_the_key_never_follows_a_redirect_with_the_callers_own_client(api):
+    elsewhere = api.get("https://elsewhere.test/api/services").mock(
+        return_value=httpx.Response(200, json={"data": []}))
+    api.get("/services").mock(return_value=httpx.Response(
+        302, headers={"Location": "https://elsewhere.test/api/services"}))
+    http = httpx.Client(verify=SSL_CONTEXT, follow_redirects=True)
+    client = voices_az.Client(api_key=API_KEY, base_url=BASE, http_client=http)
+    try:
+        with pytest.raises(APIStatusError) as exc:
+            client.services.list()
+    finally:
+        client.close()
+        http.close()
+    assert exc.value.status_code == 302
+    assert not elsewhere.called
+
+
+async def test_the_key_never_follows_a_redirect_with_the_callers_own_async_client(api):
+    elsewhere = api.get("https://elsewhere.test/api/services").mock(
+        return_value=httpx.Response(200, json={"data": []}))
+    api.get("/services").mock(return_value=httpx.Response(
+        302, headers={"Location": "https://elsewhere.test/api/services"}))
+    http = httpx.AsyncClient(verify=SSL_CONTEXT, follow_redirects=True)
+    client = voices_az.AsyncClient(api_key=API_KEY, base_url=BASE, http_client=http)
+    try:
+        with pytest.raises(APIStatusError) as exc:
+            await client.services.list()
+    finally:
+        await client.close()
+        await http.aclose()
+    assert exc.value.status_code == 302
+    assert not elsewhere.called
