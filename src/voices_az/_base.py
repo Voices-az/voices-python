@@ -45,7 +45,7 @@ FAST_POLL_INTERVAL = 1.0
 FAST_POLL_WINDOW = 15.0
 #: A ``Retry-After`` longer than this is not waited out silently; the error is raised.
 MAX_RETRY_WAIT = 60.0
-SUPPORTED_LANGUAGES = ("az", "en", "ru", "tr")
+SUPPORTED_LANGUAGES = ("az", "en", "ru", "tr", "kk", "ka")
 
 FileContent = Union[str, "os.PathLike[str]", bytes, bytearray, IO[bytes]]
 
@@ -112,9 +112,13 @@ class Now:
 
 @dataclass
 class Download:
-    """Fetch a file url (no API key is sent) into ``dest`` (a path or a binary file)."""
+    """Fetch a file into ``dest`` (a path or a binary file).
 
-    url: str
+    ``url`` is a file url (no API key is sent there), or a :class:`Call` for the endpoints
+    that answer with the file itself.
+    """
+
+    url: Union[str, Call]
     dest: Union[str, os.PathLike[str], IO[bytes]]
 
 

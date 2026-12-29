@@ -40,12 +40,14 @@ def _int_or_none(value: Any) -> Optional[int]:
 
 
 def _voices_page_op(state: object, page: int, language: Optional[LanguageInput],
-                    gender: object, title: Optional[str]) -> Op[Page[Voice]]:
+                    gender: object, title: Optional[str], tier: Optional[str],
+                    character: Optional[bool]) -> Op[Page[Voice]]:
     if page < 1:
         raise ValueError("page starts at 1")
-    language_id = yield from resolve_language(state, language)
+    language_id = yield from resolve_language(state, language, "text-to-speech")
     data = yield Call("GET", f"/get-voices/{int(page)}", params={
         "language_id": language_id, "gender": _gender_id(gender), "title": title,
+        "tier": tier, "character": int(character) if character is not None else None,
     })
     items = [Voice.from_dict(x) for x in _items(data, "voices") if isinstance(x, Mapping)]
     meta = data.get("meta") if isinstance(data, Mapping) else None
@@ -58,8 +60,9 @@ def _voices_page_op(state: object, page: int, language: Optional[LanguageInput],
 
 
 def _voices_op(state: object, page: int, language: Optional[LanguageInput],
-               gender: object, title: Optional[str]) -> Op[List[Voice]]:
-    result = yield from _voices_page_op(state, page, language, gender, title)
+               gender: object, title: Optional[str], tier: Optional[str],
+               character: Optional[bool]) -> Op[List[Voice]]:
+    result = yield from _voices_page_op(state, page, language, gender, title, tier, character)
     return result.items
 
 
@@ -96,21 +99,26 @@ def _service_op(slug: str) -> Op[Service]:
 class Languages(SyncResource):
     """``client.languages`` - the languages the API knows."""
 
-    def list(self, *, refresh: bool = False) -> List[Language]:
-        """All supported languages (``GET /languages``).
+    def list(self, *, refresh: bool = False, service: Optional[str] = None) -> List[Language]:
+        """The supported languages (``GET /languages``).
 
         The list is cached on the client; ``refresh=True`` fetches it again. A language's
         ``id`` is what every ``language_id`` expects; the helpers in this package also
         accept the ``code`` (``"az"``, ``"en"``, ...).
+
+        Kazakh, Georgian and Tatar are not available for every service. They are listed
+        only for the services that have them: pass ``service="text-to-speech"`` or
+        ``service="speech-to-text"`` (there every language also carries ``beta``).
         """
-        return self._run(languages_op(self._client._state, refresh))
+        return self._run(languages_op(self._client._state, refresh, service))
 
 
 class Voices(SyncResource):
     """``client.voices`` - voices for text-to-speech."""
 
     def list(self, *, page: int = 1, language: Optional[LanguageInput] = None,
-             gender: Optional[object] = None, title: Optional[str] = None) -> List[Voice]:
+             gender: Optional[object] = None, title: Optional[str] = None,
+             tier: Optional[str] = None, character: Optional[bool] = None) -> List[Voice]:
         """One page (24 voices) of public voices plus the account's own
         (``GET /get-voices/{page}``). :meth:`page` returns the same voices with the
         pagination figures.
@@ -120,22 +128,31 @@ class Voices(SyncResource):
             language: Only voices that speak this language (id or code such as ``"az"``).
             gender: ``"female"`` / ``"male"`` (or ``1`` / ``2``).
             title: Substring of the voice name.
+            tier: Only ``"standard"`` or only ``"premium"`` voices
+                (:class:`~voices_az.types.VoiceTier`).
+            character: ``True`` for character voices only (superhero, robot, old wizard
+                and others).
         """
-        return self._run(_voices_op(self._client._state, page, language, gender, title))
+        return self._run(_voices_op(self._client._state, page, language, gender, title, tier,
+                                    character))
 
     def page(self, *, page: int = 1, language: Optional[LanguageInput] = None,
-             gender: Optional[object] = None, title: Optional[str] = None) -> Page[Voice]:
+             gender: Optional[object] = None, title: Optional[str] = None,
+             tier: Optional[str] = None, character: Optional[bool] = None) -> Page[Voice]:
         """Like :meth:`list`, as a :class:`~voices_az.types.Page` (``current_page``,
         ``last_page``, ``per_page``, ``total``, ``has_more``)."""
-        return self._run(_voices_page_op(self._client._state, page, language, gender, title))
+        return self._run(_voices_page_op(self._client._state, page, language, gender, title,
+                                         tier, character))
 
     def iter(self, *, language: Optional[LanguageInput] = None,
              gender: Optional[object] = None, title: Optional[str] = None,
-             max_pages: int = 100) -> Iterator[Voice]:
+             max_pages: int = 100, tier: Optional[str] = None,
+             character: Optional[bool] = None) -> Iterator[Voice]:
         """Iterate over every matching voice, fetching pages as needed."""
         seen: Set[int] = set()
         for page in range(1, max_pages + 1):
-            result = self.page(page=page, language=language, gender=gender, title=title)
+            result = self.page(page=page, language=language, gender=gender, title=title,
+                               tier=tier, character=character)
             fresh = _fresh(result, seen)
             if not fresh:
                 return
@@ -148,13 +165,13 @@ class Services(SyncResource):
     """``client.services`` - services and their current tariffs."""
 
     def list(self) -> List[Service]:
-        """Every service with its per-minute price (``GET /services``)."""
+        """Every service with its per-minute price and billing rules (``GET /services``)."""
         return self._run(_services_op())
 
     def get(self, slug: str) -> Service:
-        """One service by slug (``GET /service/{slug}``), with its ``limits`` and, for
-        dubbing, the extra ``prices``. Slugs: ``text-to-speech``, ``speech-to-text``,
-        ``dubbing``."""
+        """One service by slug (``GET /service/{slug}``), with your own ``customer_price``,
+        its ``limits`` and, for dubbing, the extra ``prices``. Slugs:
+        ``text-to-speech``, ``speech-to-text``, ``dubbing``."""
         return self._run(_service_op(slug))
 
 
@@ -164,33 +181,40 @@ class Services(SyncResource):
 class AsyncLanguages(AsyncResource):
     """Async version of :class:`Languages`."""
 
-    async def list(self, *, refresh: bool = False) -> List[Language]:
+    async def list(self, *, refresh: bool = False,
+                   service: Optional[str] = None) -> List[Language]:
         """See :meth:`Languages.list`."""
-        return await self._run(languages_op(self._client._state, refresh))
+        return await self._run(languages_op(self._client._state, refresh, service))
 
 
 class AsyncVoices(AsyncResource):
     """Async version of :class:`Voices`."""
 
     async def list(self, *, page: int = 1, language: Optional[LanguageInput] = None,
-                   gender: Optional[object] = None, title: Optional[str] = None) -> List[Voice]:
+                   gender: Optional[object] = None, title: Optional[str] = None,
+                   tier: Optional[str] = None,
+                   character: Optional[bool] = None) -> List[Voice]:
         """See :meth:`Voices.list`."""
-        return await self._run(_voices_op(self._client._state, page, language, gender, title))
+        return await self._run(_voices_op(self._client._state, page, language, gender, title,
+                                          tier, character))
 
     async def page(self, *, page: int = 1, language: Optional[LanguageInput] = None,
-                   gender: Optional[object] = None,
-                   title: Optional[str] = None) -> Page[Voice]:
+                   gender: Optional[object] = None, title: Optional[str] = None,
+                   tier: Optional[str] = None,
+                   character: Optional[bool] = None) -> Page[Voice]:
         """See :meth:`Voices.page`."""
         return await self._run(_voices_page_op(self._client._state, page, language, gender,
-                                               title))
+                                               title, tier, character))
 
     async def iter(self, *, language: Optional[LanguageInput] = None,
                    gender: Optional[object] = None, title: Optional[str] = None,
-                   max_pages: int = 100) -> AsyncIterator[Voice]:
+                   max_pages: int = 100, tier: Optional[str] = None,
+                   character: Optional[bool] = None) -> AsyncIterator[Voice]:
         """See :meth:`Voices.iter`."""
         seen: Set[int] = set()
         for page in range(1, max_pages + 1):
-            result = await self.page(page=page, language=language, gender=gender, title=title)
+            result = await self.page(page=page, language=language, gender=gender, title=title,
+                                     tier=tier, character=character)
             fresh = _fresh(result, seen)
             if not fresh:
                 return

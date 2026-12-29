@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "voices-az"
 dynamic = ["version"]
-description = "Official Python client for the Voices.az API: text-to-speech, speech-to-text and video dubbing."
+description = "Official Python client for the Voices.az API: text-to-speech, speech-to-text, dubbing, video subtitles and meeting minutes."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
@@ -20,6 +20,8 @@ keywords = [
     "stt",
     "transcription",
     "dubbing",
+    "subtitles",
+    "meeting-minutes",
     "api-client",
 ]
 classifiers = [

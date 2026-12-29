@@ -231,12 +231,14 @@ class ServerError(APIStatusError):
 
 
 class JobFailedError(VoicesError):
-    """A queued run (synthesis, recognition, dubbing) finished with a failure status.
+    """A queued run (synthesis, recognition, dubbing, subtitles, minutes) failed.
 
     Attributes:
         request_id: The run id, when known.
         project_id: The project, when known.
-        status: The final status reported by the API (``"FAILED"`` or ``"Rejected"``).
+        status: The final status reported by the API (``"FAILED"``, ``"Rejected"``; for
+            video subtitles the error code, for meeting minutes ``"failed"`` or
+            ``"unpaid"``).
         result: The last decoded status payload.
     """
 

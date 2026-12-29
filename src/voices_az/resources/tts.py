@@ -88,7 +88,7 @@ def _synthesize_op(state: Any, text: str, voice: Optional[VoiceInput],
     if not isinstance(text, str) or not text.strip():
         raise ValueError("text must be a non-empty string")
     strength = _strength(emotion_strength)
-    language_id = yield from resolve_language(state, language)
+    language_id = yield from resolve_language(state, language, SERVICE)
     data = yield Call(
         "POST", f"/services/{SERVICE}/synthesize",
         json={"text": text, "language_id": language_id, "voice_id": voice_id_of(voice),
@@ -115,7 +115,7 @@ def _add_block_op(state: Any, text: Optional[str], project_id: Optional[int],
                   speed: Optional[Speed], emotion: Optional[str] = None,
                   emotion_strength: Optional[int] = None) -> Op[TTSBlock]:
     strength = _strength(emotion_strength)
-    language_id = yield from resolve_language(state, language)
+    language_id = yield from resolve_language(state, language, SERVICE)
     data = yield Call("POST", f"/services/{SERVICE}/add-block", json={
         "project_id": project_id, "text": text, "voice_id": voice_id_of(voice),
         "language_id": language_id, "speed": _speed(speed), "emotion": emotion,
@@ -238,6 +238,8 @@ class TTS(SyncResource):
             voice: Voice id (or a :class:`~voices_az.types.Voice`) from
                 ``client.voices.list()``. Defaults to a public voice of the language.
             language: Language id or code (``"az"``, ``"en"``, ``"ru"``, ``"tr"``, ...).
+                Kazakh (``"kk"``), Georgian (``"ka"``) and Tatar (``"tt"``) have premium
+                voices only: name a ``voice`` for them.
             speed: ``1``, ``1.5``, ``2``, ``2.5`` or ``3``.
             wait: ``False`` returns right after queueing (``status == "IN_PROGRESS"``);
                 use :meth:`wait` later.
@@ -267,7 +269,11 @@ class TTS(SyncResource):
         Raises:
             ContentPolicyError: The text was refused.
             ValidationError: For example an ``emotion`` the voice does not have (see
-                ``errors["emotion"]``).
+                ``errors["emotion"]``), or a premium voice that cannot be offered right
+                now (``type == "premium_voice_unavailable"``; ``data["retry_at"]``, when
+                sent, says when to try again).
+            InsufficientBalanceError: The voice is premium and the balance does not cover
+                one minute of it. Nothing is charged.
             JobFailedError: The run ended with ``FAILED``.
             TimeoutError: ``wait_timeout`` elapsed.
         """
@@ -307,7 +313,8 @@ class TTS(SyncResource):
         """**Charges the balance** for the project and returns the audio file url.
 
         The first export of a project charges its price (unless the account's one-time
-        free download applies - then ``free`` is ``True``); exporting an already paid
+        free download applies - then ``free`` is ``True``; it never applies to a project
+        with a premium voice); exporting an already paid
         project again does not charge twice. The file is MP3.
 
         This call is never retried automatically.
@@ -344,7 +351,8 @@ class TTS(SyncResource):
             text: The block's text (a placeholder when omitted).
             project_id: The project to add to; ``None`` creates a new one.
             voice: A voice id or :class:`~voices_az.types.Voice` (default: the first
-                public voice of the language).
+                standard public voice of the language; Kazakh, Georgian and Tatar have
+                none, so name a voice for them).
             language: Language id or code such as ``"az"`` (default: Azerbaijani). When
                 given together with ``voice``, the voice must speak it.
             speed: ``1``, ``1.5``, ``2``, ``2.5`` or ``3`` (default ``1``).
@@ -395,7 +403,11 @@ class TTS(SyncResource):
         on_progress: Optional[ProgressCallback] = None,
         idempotency_key: Optional[str] = None,
     ) -> Synthesis:
-        """Queue a multi-block project. With ``wait=True``, poll until it completes."""
+        """Queue a multi-block project. With ``wait=True``, poll until it completes.
+
+        With a premium voice in the project the balance has to cover one minute of it
+        (:class:`~voices_az.InsufficientBalanceError` otherwise; nothing is charged here).
+        """
         return self._run(_generate_op(project_id, wait,
                                       interval_of(poll_interval, self._poll_interval),
                                       wait_timeout, on_progress, idempotency_key))

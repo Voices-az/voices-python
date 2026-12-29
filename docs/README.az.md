@@ -1,7 +1,8 @@
 # voices-az - Python üçün rəsmi müştəri
 
 [Voices.az](https://voices.az) API-si üçün rəsmi Python kitabxanası: mətnin səsləndirilməsi
-(text-to-speech), nitqin mətnə çevrilməsi (speech-to-text) və videoların dublyajı.
+(text-to-speech), nitqin mətnə çevrilməsi (speech-to-text), videoların dublyajı, videoya
+subtitr və iclas protokolları.
 
 Tam sənədləşmə (ingilis dilində): [README.md](../README.md) · HTTP API:
 <https://voices.az/docs>
@@ -62,14 +63,51 @@ client.dubbing.wait(run.request_id)
 client.dubbing.download(draft.project_id, "dublyaj.mp4")
 ```
 
+## Videoya subtitr
+
+```python
+video = client.video_subtitles.create("clip.mp4", language="az")   # tanınma pulsuzdur
+print(video.text, video.price)
+video = client.video_subtitles.preview(video.id)                   # ilk 20 saniyə, pulsuz
+client.video_subtitles.render(video.id, price=video.price)         # balansdan ödənilir
+client.video_subtitles.download(video.id, "subtitrli.mp4")
+client.video_subtitles.download(video.id, "clip.srt", format="srt")
+```
+
+Sözlər deyildikcə işıqlanır. Sətirləri və görünüşü `update()` ilə dəyişmək olar.
+
+## İclas protokolu
+
+```python
+transcript = client.stt.recognize("gorus.mp3", language="az", speakers=3)
+meeting = client.meeting_minutes.get(transcript.project_id)
+print(meeting.quote.price)
+meeting = client.meeting_minutes.create(transcript.project_id, rights=True,
+                                        price=meeting.quote.price)   # balansdan ödənilir
+print(meeting.minutes.summary)
+client.meeting_minutes.download(transcript.project_id, "protokol.docx")
+```
+
+`rights=True` ilə yazıdan istifadə hüququnuz olduğunu və iştirakçıların onun emal
+edildiyindən xəbərdar olduğunu təsdiqləyirsiniz.
+
+## Tezliklə
+
+Bu xidmətlər artıq [app.voices.az](https://app.voices.az) panelində var və kitabxanaya sonra
+əlavə olunacaq: audio reklam, audiokitab, telefon üçün səs (IVR), təsvirə görə səs, saytın
+səsləndirilməsi.
+
 ## Ödəniş
 
 API paneldəki eyni dəqiqəlik tariflərlə işləyir və məbləğ eyni balansdan çıxılır:
 
 - səsləndirmə - faylın ilk yüklənməsində (`tts.export()` / `tts.download()`);
-- nitqin tanınması - tanınma başlayanda (`stt.recognize()` / `stt.generate()`);
+- nitqin tanınması (`stt.recognize()` / `stt.generate()`) - mətn hazır olanda; balans
+  başlayanda da kifayət etməlidir;
 - dublyaj - tam dublyaj başlayanda (`dubbing.generate()`); ilk bir neçə önizləmə və
-  yenidən montaj pulsuzdur.
+  yenidən montaj pulsuzdur;
+- subtitr - bütün video hazırlananda (`video_subtitles.render()`);
+- iclas protokolu - hazır olanda (`meeting_minutes.create()`).
 
 Balans çatmayanda `InsufficientBalanceError` yaranır, heç nə ödənilmir; `missing` sahəsi
 çatışmayan məbləği göstərir.

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import uuid
+from decimal import Decimal
 from pathlib import Path
 from typing import (
     IO,
@@ -21,8 +22,8 @@ from typing import (
 from urllib.parse import quote
 
 from .._base import Call, FileContent, Now, Sleep, Upload
-from ..exceptions import JobFailedError, TimeoutError
-from ..types import Language, Page, Project, Voice
+from ..exceptions import JobFailedError, NotFoundError, TimeoutError
+from ..types import Language, Page, Price, Project, Voice
 
 if TYPE_CHECKING:
     from .._client import AsyncClient, Client
@@ -35,6 +36,8 @@ LanguageInput = Union[int, str, Language]
 VoiceInput = Union[int, Voice]
 PathInput = Union[str, "os.PathLike[str]"]
 DestInput = Union[str, "os.PathLike[str]", IO[bytes]]
+CodeInput = Union[str, Language]
+PriceInput = Union[Price, Decimal, int, float, str]
 ProgressCallback = Callable[[Any], None]
 
 #: Placeholder default meaning "argument not given" where ``None`` is a real value.
@@ -94,16 +97,22 @@ def interval_of(given: Optional[float], default: float) -> float:
 # --------------------------------------------------------------------------- languages
 
 
-def languages_op(state: Any, refresh: bool = False) -> Op[List[Language]]:
-    if state.languages is None or refresh:
-        data = yield Call("GET", "/languages")
+def languages_op(state: Any, refresh: bool = False,
+                 service: Optional[str] = None) -> Op[List[Language]]:
+    if refresh or service not in state.languages:
+        data = yield Call("GET", "/languages", params={"service": service})
         items = _items(data, "languages")
-        state.languages = [Language.from_dict(x) for x in items if isinstance(x, Mapping)]
-    return list(state.languages)
+        state.languages[service] = [Language.from_dict(x) for x in items
+                                    if isinstance(x, Mapping)]
+    return list(state.languages[service])
 
 
-def resolve_language(state: Any, language: Optional[LanguageInput]) -> Op[Optional[int]]:
-    """Language id from an id, a :class:`Language` or a code such as ``"az"``."""
+def resolve_language(state: Any, language: Optional[LanguageInput],
+                     service: Optional[str] = None) -> Op[Optional[int]]:
+    """Language id from an id, a :class:`Language` or a code such as ``"az"``.
+
+    ``service`` also finds the languages that only this service has.
+    """
     if language is None:
         return None
     if isinstance(language, Language):
@@ -116,7 +125,7 @@ def resolve_language(state: Any, language: Optional[LanguageInput]) -> Op[Option
         text = language.strip()
         if text.isdigit():
             return int(text)
-        languages = yield from languages_op(state)
+        languages = yield from languages_op(state, service=service)
         code = text.lower()
         for item in languages:
             if (item.code or "").lower() == code:
@@ -124,6 +133,24 @@ def resolve_language(state: Any, language: Optional[LanguageInput]) -> Op[Option
         known = ", ".join(sorted(x.code for x in languages if x.code))
         raise ValueError(f"Unknown language code {language!r}. Known codes: {known}.")
     raise TypeError("language must be an id, a language code or a Language")
+
+
+def language_code_of(language: Union[str, Language, None]) -> Optional[str]:
+    """The code for the services that take a language by its code, not by its id."""
+    if language is None:
+        return None
+    code = language.code if isinstance(language, Language) else language
+    if not isinstance(code, str) or not code.strip():
+        raise TypeError('language must be a language code such as "az" or a Language')
+    return code.strip().lower()
+
+
+def price_text(price: Union[Price, Decimal, int, float, str, None]) -> Optional[str]:
+    """A price the caller has seen, as the API compares it (``"0.60"``)."""
+    if price is None or isinstance(price, str):
+        return price
+    amount = price.amount if isinstance(price, Price) else Decimal(str(price))
+    return format(amount, "f")
 
 
 def voice_id_of(voice: Optional[VoiceInput]) -> Optional[int]:
@@ -192,7 +219,8 @@ def page_of(payload: Any, build: Callable[[Mapping[str, Any]], T]) -> Page[T]:
 
 def project_list_op(service: str, page: int, title: Optional[str], status: Optional[int],
                     language: Optional[LanguageInput], state: Any) -> Op[Page[Project]]:
-    language_id = yield from resolve_language(state, language)
+    language_id = yield from resolve_language(
+        state, language, service if service != "dubbing" else None)
     data = yield Call("GET", f"/services/{service}/get-projects", params={
         "page": page, "title": title, "status": int(status) if status is not None else None,
         "language_id": language_id,
@@ -228,6 +256,15 @@ def rename_op(service: str, project_id: int, title: str) -> Op[Optional[Project]
     data = yield Call("PUT", f"/services/{service}/update-title/{int(project_id)}",
                       json={"title": title})
     return maybe_project(data)
+
+
+def enabled_op(service: str) -> Op[bool]:
+    """``GET .../status``. A service that is not open answers ``404``."""
+    try:
+        data = yield Call("GET", f"/services/{service}/status")
+    except NotFoundError:
+        return False
+    return bool(data.get("enabled")) if isinstance(data, Mapping) else False
 
 
 # --------------------------------------------------------------------------- polling

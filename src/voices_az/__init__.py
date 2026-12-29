@@ -1,6 +1,7 @@
 """Official Python client for the Voices.az API.
 
-Text-to-speech, speech-to-text and video dubbing over HTTP::
+Text-to-speech, speech-to-text, video dubbing, video subtitles and meeting minutes over
+HTTP::
 
     import voices_az
 

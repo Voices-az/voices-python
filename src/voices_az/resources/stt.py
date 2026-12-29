@@ -86,7 +86,7 @@ def _recognize_op(state: Any, file: Optional[FileContent], youtube_url: Optional
     if language is None:
         raise ValueError("language is required: the language spoken in the source")
     uploads = source_uploads("voice", file, youtube_url, filename)
-    language_id = yield from resolve_language(state, language)
+    language_id = yield from resolve_language(state, language, SERVICE)
     form = _run_options(language_id, speakers, remove_background, convert_numbers)
     form["youtube_url"] = youtube_url or None
     data = yield Call("POST", f"/services/{SERVICE}/recognize", form=form, uploads=uploads,
@@ -114,7 +114,7 @@ def _generate_op(state: Any, project_id: int, language: LanguageInput,
                  convert_numbers: Optional[bool], idempotency_key: Optional[str]) -> Op[str]:
     if language is None:
         raise ValueError("language is required: the language spoken in the source")
-    language_id = yield from resolve_language(state, language)
+    language_id = yield from resolve_language(state, language, SERVICE)
     data = yield Call("POST", f"/services/{SERVICE}/generate/{int(project_id)}",
                       json=_run_options(language_id, speakers, remove_background,
                                         convert_numbers),
@@ -157,9 +157,11 @@ def _download_op(project_id: int, path: DestInput, format: str) -> Op[Union[Path
 class STT(SyncResource):
     """``client.stt`` - speech-to-text.
 
-    **The balance is charged when recognition starts** (:meth:`recognize`, or
-    :meth:`generate` after :meth:`upload`), at the per-minute tariff of
-    ``client.services.get("speech-to-text")``. Exporting the transcript afterwards is free.
+    **Recognition charges the balance** (:meth:`recognize`, or :meth:`generate` after
+    :meth:`upload`), at the per-minute tariff of ``client.services.get("speech-to-text")``.
+    The balance has to cover the price at the start; the charge is taken when the text is
+    ready, and nothing is charged when no speech was found. Exporting the transcript
+    afterwards is free.
     """
 
     @overload
@@ -216,18 +218,20 @@ class STT(SyncResource):
     ) -> Union[Transcript, Recognition]:
         """Transcribe an audio/video file or a YouTube video. **Charges the balance.**
 
-        Uploads the source (streamed from disk, never loaded whole into memory), charges
-        the account, queues recognition and - by default - waits for the transcript.
+        Uploads the source (streamed from disk, never loaded whole into memory), queues
+        recognition and - by default - waits for the transcript.
 
         Args:
             file: A path, ``bytes`` or a binary file object. Exactly one of ``file`` and
                 ``youtube_url``.
             youtube_url: A YouTube watch URL.
-            language: The language spoken in the source (id or code, e.g. ``"az"``).
+            language: The language spoken in the source (id or code, e.g. ``"az"``), one of
+                ``client.languages.list(service="speech-to-text")``.
             speakers: Number of speakers to separate (1-10; ``1`` = no separation).
             remove_background: Strip music and background noise first (slower, better on
                 noisy sources).
-            convert_numbers: Write numbers as digits instead of words.
+            convert_numbers: Write numbers as digits instead of words. No effect on Kazakh
+                and Georgian.
             filename: Name to send for ``file`` when it is bytes or a nameless stream.
             wait: ``False`` returns a :class:`~voices_az.types.Recognition` right after
                 queueing; call :meth:`wait` with its ``project_id`` later.
@@ -247,7 +251,9 @@ class STT(SyncResource):
         Raises:
             InsufficientBalanceError: The balance does not cover the run.
             PayloadTooLargeError: The file is over the upload limit.
-            JobFailedError: Recognition was rejected.
+            JobFailedError: Recognition was rejected. When ``result.unpaid`` is true the
+                balance no longer covered the text once it was ready: nothing was charged,
+                top up and start again.
             TimeoutError: ``wait_timeout`` elapsed (the run continues on the server).
         """
         return self._run(_recognize_op(
@@ -310,7 +316,8 @@ class STT(SyncResource):
                                   wait_timeout, on_progress))
 
     def get_transcript(self, project_id: int) -> Transcript:
-        """The project's transcript as it is now (no waiting)."""
+        """The project's transcript as it is now (no waiting). While recognition is
+        running it holds only the first minute of the recording."""
         return self._run(_transcript_op(project_id))
 
     def update_block(self, project_id: int, block_id: Union[int, str], text: str) -> Optional[str]:
@@ -356,7 +363,7 @@ class STT(SyncResource):
 
 
 class AsyncSTT(AsyncResource):
-    """Async version of :class:`STT`. The balance is charged when recognition starts."""
+    """Async version of :class:`STT`. Recognition charges the balance."""
 
     @overload
     async def recognize(

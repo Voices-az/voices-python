@@ -4,7 +4,7 @@ from decimal import Decimal
 
 import pytest
 
-from voices_az.types import Emotion
+from voices_az.types import Emotion, VoiceTier
 
 from .conftest import LANGUAGES, ok
 
@@ -163,3 +163,79 @@ def test_balance_and_transactions(client, api):
     assert route.calls.last.request.url.params["page"] == "1"
     with pytest.raises(ValueError):
         client.account.transactions(page=0)
+
+
+def test_languages_of_one_service(client, api):
+    kazakh = {"id": 90, "code": "kk", "title": "Kazakh", "beta": True}
+    general = [{**x, "beta": False} for x in LANGUAGES]
+
+    def answer(request):
+        service = request.url.params.get("service")
+        return ok({"languages": [*general, kazakh] if service else LANGUAGES})
+
+    route = api.get("/languages").mock(side_effect=answer)
+    assert [x.code for x in client.languages.list()] == ["az", "en", "ru"]
+    assert client.languages.list()[0].beta is None
+    beta = {x.code: x.beta for x in client.languages.list(service="speech-to-text")}
+    assert beta == {"az": False, "en": False, "ru": False, "kk": True}
+    assert route.call_count == 2  # each list is cached on its own
+
+    # A code is looked up among the languages of the service it is used with.
+    synth = api.post("/services/text-to-speech/synthesize").mock(
+        return_value=ok({"request_id": "r", "project": 3}))
+    client.tts.synthesize("Sälem", voice=200, language="kk", wait=False)
+    assert b'"language_id":90' in synth.calls.last.request.content.replace(b" ", b"")
+    recognize = api.post("/services/speech-to-text/recognize").mock(
+        return_value=ok({"project_id": 9}))
+    client.stt.recognize(youtube_url="https://youtu.be/x", language="kk", wait=False)
+    assert b"language_id=90" in recognize.calls.last.request.read()
+    voices = api.get("/get-voices/1").mock(return_value=ok({"voices": []}))
+    client.voices.list(language="kk")
+    assert voices.calls.last.request.url.params["language_id"] == "90"
+    with pytest.raises(ValueError, match="kk"):
+        client.dubbing.create(youtube_url="https://youtu.be/x", target_language="kk")
+
+
+def test_voice_tier_character_and_availability(client, api):
+    route = api.get("/get-voices/1").mock(return_value=ok({"voices": [
+        {**voice(41), "tier": "standard", "character": False, "available": True,
+         "available_at": None},
+        {**voice(70), "tier": "premium", "character": True, "available": False,
+         "available_at": "2026-12-29T18:00:00+04:00",
+         "price": {"amount": "0.10", "currency": "AZN"}},
+        voice(60),  # a server that does not report them
+    ]}))
+    standard, premium, old = client.voices.list()
+    assert standard.tier == VoiceTier.STANDARD and standard.available is True
+    assert standard.character is False and standard.available_at is None
+    assert premium.tier == VoiceTier.PREMIUM and premium.available is False
+    assert premium.character is True and premium.available_at.startswith("2026-12-29")
+    assert old.tier is None and old.character is None and old.available is None
+    params = route.calls.last.request.url.params
+    assert "tier" not in params and "character" not in params
+
+    list(client.voices.iter(tier="premium", character=True))
+    params = route.calls.last.request.url.params
+    assert params["tier"] == "premium" and params["character"] == "1"
+
+
+def test_service_billing_and_degressive_rule(client, api):
+    api.get("/service/dubbing").mock(return_value=ok({"service": {
+        "id": 5, "slug": "dubbing", "price": {"amount": "1.00", "currency": "AZN"},
+        "customer_price": {"amount": "0.80", "currency": "AZN"},
+        "prices": {"auto_emotion_per_min": {"amount": "0.05", "currency": "AZN"},
+                   "degressive": {"full_rate_minutes": 2, "rest_rate_factor": "0.5"}},
+        "billing": {"per_second": True, "min_charge": "0.50", "regen_min_charge": "0.05"}}}))
+    dubbing = client.services.get("dubbing")
+    assert dubbing.customer_price.amount == Decimal("0.80")
+    assert dubbing.billing.per_second and dubbing.billing.min_charge == Decimal("0.50")
+    assert dubbing.billing.regen_min_charge == Decimal("0.05")
+    assert dubbing.degressive.full_rate_minutes == 2
+    assert dubbing.degressive.rest_rate_factor == Decimal("0.5")
+    assert set(dubbing.prices) == {"auto_emotion_per_min"}
+
+    api.get("/service/text-to-speech").mock(return_value=ok({"service": {
+        "slug": "text-to-speech", "billing": {"per_second": False, "min_charge": None}}}))
+    tts = client.services.get("text-to-speech")
+    assert tts.degressive is None and tts.billing.min_charge is None
+    assert tts.billing.per_second is False and tts.customer_price is None

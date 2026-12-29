@@ -1,7 +1,8 @@
 # voices-az - официальный клиент для Python
 
 Официальная Python-библиотека для API [Voices.az](https://voices.az): синтез речи
-(text-to-speech), распознавание речи (speech-to-text) и дубляж видео.
+(text-to-speech), распознавание речи (speech-to-text), дубляж видео, субтитры на видео и
+протоколы встреч.
 
 Полная документация (на английском): [README.md](../README.md) · HTTP API:
 <https://voices.az/docs>
@@ -62,14 +63,51 @@ client.dubbing.wait(run.request_id)
 client.dubbing.download(draft.project_id, "dubbed.mp4")
 ```
 
+## Субтитры на видео
+
+```python
+video = client.video_subtitles.create("clip.mp4", language="ru")   # распознавание бесплатно
+print(video.text, video.price)
+video = client.video_subtitles.preview(video.id)                   # первые 20 секунд, бесплатно
+client.video_subtitles.render(video.id, price=video.price)         # списывает с баланса
+client.video_subtitles.download(video.id, "subtitled.mp4")
+client.video_subtitles.download(video.id, "clip.srt", format="srt")
+```
+
+Слова подсвечиваются по мере произнесения. Строки и оформление меняются через `update()`.
+
+## Протокол встречи
+
+```python
+transcript = client.stt.recognize("meeting.mp3", language="ru", speakers=3)
+meeting = client.meeting_minutes.get(transcript.project_id)
+print(meeting.quote.price)
+meeting = client.meeting_minutes.create(transcript.project_id, rights=True,
+                                        price=meeting.quote.price)   # списывает с баланса
+print(meeting.minutes.summary)
+client.meeting_minutes.download(transcript.project_id, "minutes.docx")
+```
+
+`rights=True` подтверждает, что вы вправе использовать запись и её участники знают об
+обработке.
+
+## Скоро
+
+Эти сервисы уже доступны в панели [app.voices.az](https://app.voices.az) и появятся в
+библиотеке позже: аудиоролик, аудиокнига, голос для телефона (IVR), голос по описанию,
+озвучка сайта.
+
 ## Оплата
 
 API работает по тем же поминутным тарифам, что и панель, и списывает с того же баланса:
 
 - синтез - при первом скачивании файла (`tts.export()` / `tts.download()`);
-- распознавание - при запуске (`stt.recognize()` / `stt.generate()`);
+- распознавание (`stt.recognize()` / `stt.generate()`) - когда текст готов; баланса должно
+  хватать уже при запуске;
 - дубляж - при запуске полного дубляжа (`dubbing.generate()`); первые несколько превью и
-  пересборок бесплатны.
+  пересборок бесплатны;
+- субтитры - при создании всего видео (`video_subtitles.render()`);
+- протокол встречи - когда он готов (`meeting_minutes.create()`).
 
 Если баланса не хватает, возникает `InsufficientBalanceError`, ничего не списывается; поле
 `missing` показывает недостающую сумму.

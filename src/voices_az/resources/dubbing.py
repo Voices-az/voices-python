@@ -334,7 +334,9 @@ class Dubbing(SyncResource):
             youtube_url: A YouTube watch URL.
             target_language: Language to dub into (id or code). Required by
                 :meth:`generate` at the latest.
-            source_language: Language spoken in the video; detected when omitted.
+            source_language: Language spoken in the video; detected when omitted. A preview
+                fails when it cannot be told reliably or is already the target language
+                (``error_code`` of :class:`~voices_az.types.DubbingStatus`).
             background_mode: ``"duck"`` lowers the original soundtrack while a line
                 plays; ``"separate"`` keeps music and effects at full level.
             speakers: Number of speakers (1-10); detected when omitted.
@@ -379,8 +381,8 @@ class Dubbing(SyncResource):
         voice_map: Optional[VoiceMap] = None,
         idempotency_key: Optional[str] = None,
     ) -> DubbingRun:
-        """Dub the whole video. **Charges the balance** (the dubbing tariff x minutes,
-        plus the auto-emotion surcharge when it is on).
+        """Dub the whole video. **Charges the balance** (the project's ``price``, plus the
+        auto-emotion surcharge when it is on).
 
         Args:
             voice_map: Voice per detected speaker, e.g. ``{"SPEAKER_00": 41}``. Speaker
@@ -409,8 +411,8 @@ class Dubbing(SyncResource):
     ) -> DubbingStatus:
         """Poll a run until it is ``COMPLETED``.
 
-        Raises :class:`~voices_az.JobFailedError` when it fails and
-        :class:`voices_az.TimeoutError` after ``wait_timeout`` seconds.
+        Raises :class:`~voices_az.JobFailedError` when it fails (``result.error_code`` says
+        why) and :class:`voices_az.TimeoutError` after ``wait_timeout`` seconds.
         """
         return self._run(_wait_op(request_id, interval_of(poll_interval, self._poll_interval),
                                   wait_timeout, on_progress))

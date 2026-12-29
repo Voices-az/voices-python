@@ -22,6 +22,7 @@ from ._base import (
     backoff_delay,
     build_headers,
     handle_response,
+    make_error,
     should_retry_exception,
     should_retry_status,
 )
@@ -36,8 +37,10 @@ from .resources.catalogue import (
     Voices,
 )
 from .resources.dubbing import AsyncDubbing, Dubbing
+from .resources.meeting_minutes import AsyncMeetingMinutes, MeetingMinutes
 from .resources.stt import STT, AsyncSTT
 from .resources.tts import TTS, AsyncTTS
+from .resources.video_subtitles import AsyncVideoSubtitles, VideoSubtitles
 from .types import Language
 
 __all__ = ["Client", "AsyncClient"]
@@ -51,7 +54,8 @@ class _State:
     """Per-client caches shared by the operations."""
 
     def __init__(self) -> None:
-        self.languages: Optional[List[Language]] = None
+        #: By the service the list was asked for; ``None`` is the general list.
+        self.languages: Dict[Optional[str], List[Language]] = {}
 
 
 class _BaseClient:
@@ -97,6 +101,18 @@ class _BaseClient:
         return http.build_request(call.method, url, params=params, json=body, headers=headers,
                                   timeout=self._request_timeout)
 
+    def _download_request(self, command: Download) -> Dict[str, Any]:
+        """Arguments of ``httpx.stream`` for a file."""
+        call = command.url
+        if isinstance(call, Call):
+            # The API itself: with the key, hence never following a redirect elsewhere.
+            return {"url": self.base_url + call.path, "params": _drop_none(call.params or {}),
+                    "headers": build_headers(self.api_key, self.language, call),
+                    "timeout": self._request_timeout, "follow_redirects": False}
+        # Never the API key: file urls point at the storage host, not at the API.
+        return {"url": call, "headers": {"User-Agent": _base.user_agent()},
+                "follow_redirects": True}
+
     @staticmethod
     def _wrap_transport_error(exc: httpx.TransportError) -> APIConnectionError:
         if isinstance(exc, httpx.TimeoutException):
@@ -116,8 +132,8 @@ class Client(_BaseClient):
             (10 s to connect).
         max_retries: How many times a failed request is repeated when that is safe (see
             the README). ``0`` disables retries.
-        language: ``az``, ``en``, ``ru`` or ``tr`` - language of the API's human-readable
-            messages (``Accept-Language``). Ids and enum values are not affected.
+        language: ``az``, ``en``, ``ru``, ``tr``, ``kk`` or ``ka`` - language of the API's
+            human-readable messages (``Accept-Language``). Ids and enum values are not affected.
         poll_interval: Seconds between status polls in the ``wait`` helpers (at least 2,
             as the API asks). With the default of 2, text-to-speech and speech-to-text
             waits poll once a second during their first 15 seconds, which the API allows;
@@ -151,6 +167,8 @@ class Client(_BaseClient):
         self.tts = TTS(self)
         self.stt = STT(self)
         self.dubbing = Dubbing(self)
+        self.video_subtitles = VideoSubtitles(self)
+        self.meeting_minutes = MeetingMinutes(self)
         self.voices = Voices(self)
         self.languages = Languages(self)
         self.services = Services(self)
@@ -242,11 +260,10 @@ class Client(_BaseClient):
         to_path = not hasattr(command.dest, "write")
         while True:
             try:
-                with self._http.stream("GET", command.url, headers=_download_headers(),
-                                       follow_redirects=True) as response:
-                    if response.status_code >= 400:
+                with self._http.stream("GET", **self._download_request(command)) as response:
+                    if response.status_code >= 300:
                         response.read()
-                        raise _download_error(response)
+                        raise _download_error(response, command)
                     if to_path:
                         with _AtomicFile(command.dest) as out:
                             for chunk in response.iter_bytes():
@@ -257,6 +274,16 @@ class Client(_BaseClient):
                         command.dest.write(chunk)  # type: ignore[union-attr]
                         written += len(chunk)
                     return written
+            except APIStatusError as error:
+                call = command.url
+                if (isinstance(call, Call) and attempt < self.max_retries
+                        and should_retry_status(error, call, True)):
+                    delay = backoff_delay(attempt, error)
+                    if delay is not None:
+                        self._sleep(delay)
+                        attempt += 1
+                        continue
+                raise
             except httpx.TransportError as exc:
                 if to_path and attempt < self.max_retries:
                     self._sleep(backoff_delay(attempt) or 0.0)
@@ -293,6 +320,8 @@ class AsyncClient(_BaseClient):
         self.tts = AsyncTTS(self)
         self.stt = AsyncSTT(self)
         self.dubbing = AsyncDubbing(self)
+        self.video_subtitles = AsyncVideoSubtitles(self)
+        self.meeting_minutes = AsyncMeetingMinutes(self)
         self.voices = AsyncVoices(self)
         self.languages = AsyncLanguages(self)
         self.services = AsyncServices(self)
@@ -377,11 +406,11 @@ class AsyncClient(_BaseClient):
         to_path = not hasattr(command.dest, "write")
         while True:
             try:
-                async with self._http.stream("GET", command.url, headers=_download_headers(),
-                                             follow_redirects=True) as response:
-                    if response.status_code >= 400:
+                async with self._http.stream(
+                        "GET", **self._download_request(command)) as response:
+                    if response.status_code >= 300:
                         await response.aread()
-                        raise _download_error(response)
+                        raise _download_error(response, command)
                     if to_path:
                         with _AtomicFile(command.dest) as out:
                             async for chunk in response.aiter_bytes():
@@ -392,6 +421,16 @@ class AsyncClient(_BaseClient):
                         command.dest.write(chunk)  # type: ignore[union-attr]
                         written += len(chunk)
                     return written
+            except APIStatusError as error:
+                call = command.url
+                if (isinstance(call, Call) and attempt < self.max_retries
+                        and should_retry_status(error, call, True)):
+                    delay = backoff_delay(attempt, error)
+                    if delay is not None:
+                        await self._sleep(delay)
+                        attempt += 1
+                        continue
+                raise
             except httpx.TransportError as exc:
                 if to_path and attempt < self.max_retries:
                     await self._sleep(backoff_delay(attempt) or 0.0)
@@ -416,12 +455,9 @@ def _request_of(exc: httpx.TransportError) -> Optional[httpx.Request]:
         return None
 
 
-def _download_headers() -> Dict[str, str]:
-    # Never the API key: file urls point at the storage host, not at the API.
-    return {"User-Agent": _base.user_agent()}
-
-
-def _download_error(response: httpx.Response) -> APIStatusError:
+def _download_error(response: httpx.Response, command: Download) -> APIStatusError:
+    if isinstance(command.url, Call) and response.status_code >= 400:
+        return make_error(response)
     return APIStatusError(
         f"Could not download the file (HTTP {response.status_code}).",
         status_code=response.status_code,

@@ -248,3 +248,19 @@ def test_expired_project_export(client, api):
     with pytest.raises(voices_az.ProjectExpiredError) as exc:
         client.stt.export(1)
     assert exc.value.project_id == 1
+
+
+def test_no_speech_unpaid_and_needs_check(client, api):
+    api.get(PROJECT).mock(side_effect=[
+        ok({"project": project(6103, 3, body={"percentage": 100, "no_speech": True,
+                                              "blocks": []})}),
+        ok({"project": project(6103, 5, body={"unpaid": True})}),
+        ok({"project": project(6103, 4, body={"blocks": [
+            {**BLOCKS[0], "needs_check": True}, BLOCKS[1]]})}),
+    ])
+    silent = client.stt.wait(6103)
+    assert silent.no_speech and not silent.unpaid and silent.text == ""
+    with pytest.raises(voices_az.JobFailedError) as exc:
+        client.stt.wait(6103)
+    assert exc.value.result.unpaid and not exc.value.result.no_speech
+    assert [s.needs_check for s in client.stt.wait(6103).segments] == [True, False]

@@ -353,3 +353,12 @@ def test_content_policy_on_export(client, api):
     api.post(EXPORT).mock(return_value=fail(422, "content_policy", "Refused"))
     with pytest.raises(voices_az.ContentPolicyError):
         client.dubbing.export(P)
+
+
+def test_failure_reason(client, api):
+    api.get("/services/dubbing/get-response/r").mock(return_value=ok({
+        "status": "FAILED", "error_code": "same_language", "message": "Choose another one."}))
+    with pytest.raises(voices_az.JobFailedError) as exc:
+        client.dubbing.wait("r")
+    assert exc.value.result.error_code == "same_language"
+    assert exc.value.result.message == "Choose another one."

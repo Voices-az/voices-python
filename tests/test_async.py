@@ -18,6 +18,8 @@ PAIRS = [
     (resources.TTS, resources.AsyncTTS),
     (resources.STT, resources.AsyncSTT),
     (resources.Dubbing, resources.AsyncDubbing),
+    (resources.VideoSubtitles, resources.AsyncVideoSubtitles),
+    (resources.MeetingMinutes, resources.AsyncMeetingMinutes),
     (resources.Voices, resources.AsyncVoices),
     (resources.Languages, resources.AsyncLanguages),
     (resources.Services, resources.AsyncServices),
@@ -48,7 +50,8 @@ def test_same_methods_and_signatures(sync_cls, async_cls):
 def test_clients_expose_the_same_resources():
     sync = voices_az.Client(api_key="k")
     asynchronous = voices_az.AsyncClient(api_key="k")
-    names = ["tts", "stt", "dubbing", "voices", "languages", "services", "account"]
+    names = ["tts", "stt", "dubbing", "video_subtitles", "meeting_minutes", "voices",
+             "languages", "services", "account"]
     for name in names:
         sync_type = type(getattr(sync, name)).__name__
         assert type(getattr(asynchronous, name)).__name__ == "Async" + sync_type

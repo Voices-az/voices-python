@@ -473,3 +473,18 @@ def test_not_found_project(client, api):
     api.get("/services/text-to-speech/1").mock(return_value=fail(404, "not_found"))
     with pytest.raises(voices_az.NotFoundError):
         client.tts.get_project(1)
+
+
+def test_preview_seconds():
+    done = voices_az.types.Synthesis.from_response("r", {
+        "status": "COMPLETED", "preview_seconds": 60, "duration": 184.2})
+    assert done.preview_seconds == 60 and done.duration == 184.2
+
+
+def test_premium_voice_unavailable(client, api):
+    api.post(SYNTH).mock(return_value=fail(422, "premium_voice_unavailable", data={
+        "reason": "premium_limit", "retry_at": "2026-12-29T18:00:00+04:00"}))
+    with pytest.raises(voices_az.ValidationError) as exc:
+        client.tts.synthesize("Salam", voice=70)
+    assert exc.value.type == "premium_voice_unavailable"
+    assert exc.value.data["retry_at"].startswith("2026-12-29")

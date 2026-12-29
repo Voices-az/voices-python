@@ -1,7 +1,7 @@
 # voices-az
 
 The official Python client for the [Voices.az](https://voices.az) API: text-to-speech,
-speech-to-text and video dubbing, with Azerbaijani first.
+speech-to-text, video dubbing, video subtitles and meeting minutes, with Azerbaijani first.
 
 - One call to synthesize, transcribe or dub - the client waits for the result for you.
 - Sync and `asyncio` clients with the same methods.
@@ -117,8 +117,24 @@ for language in client.languages.list():
     print(language.id, language.code, language.title)
 
 for voice in client.voices.iter(language="az", gender="female"):
-    print(voice.id, voice.full_name)
+    print(voice.id, voice.full_name, voice.tier)
 ```
+
+Filter voices with `tier="standard"` / `tier="premium"` and `character=True` (superhero, robot,
+old wizard and others). A premium voice adds its own per-minute `voice.price` to the
+text-to-speech rate, and the balance has to cover one minute of it before synthesis starts. It
+can be unavailable for a while: `voice.available` is then `False`, and synthesis raises
+`ValidationError` with `type == "premium_voice_unavailable"`.
+
+Kazakh (`kk`), Georgian (`ka`) and Tatar (`tt`) are not available for every service. They are
+listed only for the services that have them:
+
+```python
+client.languages.list(service="text-to-speech")   # kk, ka and tt: premium voices only
+client.languages.list(service="speech-to-text")   # kk and ka, marked language.beta
+```
+
+Name a `voice` when you synthesize in one of these three languages.
 
 ## Speech-to-text
 
@@ -134,14 +150,17 @@ client.stt.download(transcript.project_id, "interview.srt", format="srt")
 
 `file=` takes a path, `bytes` or a binary file object; use `youtube_url=` for a YouTube
 video. Options: `speakers` (1-10), `remove_background=True` (strip music and noise first),
-`convert_numbers=True` (digits instead of words).
+`convert_numbers=True` (digits instead of words; no effect on Kazakh and Georgian).
+
+`transcript.no_speech` is `True` when no speech was found; nothing is charged then. In Kazakh
+and Georgian `segment.needs_check` marks a place where part of the text may be missing.
 
 To see the price before paying, upload first and start later:
 
 ```python
 upload = client.stt.upload("interview.mp3")
 print(upload.duration, upload.price)
-client.stt.generate(upload.project_id, language="az")   # charges the balance
+client.stt.generate(upload.project_id, language="az")   # starts the paid run
 transcript = client.stt.wait(upload.project_id)
 ```
 
@@ -171,6 +190,82 @@ dubbed mp3 (`export().audio_only` is `True`). Choose a voice per speaker with
 `client.dubbing.get_project(id).body["speakers"]`. Edit single lines with `add_chunk()`,
 `update_chunk()`, `delete_chunk()`, `regenerate_chunk()`, then `render()`.
 
+When a run fails, `JobFailedError.result.error_code` says why. A preview without
+`source_language` fails with `same_language` or `source_language_unclear` when the spoken
+language is already the target one or cannot be told reliably: name it and try again.
+
+## Video subtitles
+
+Send a video, correct the recognised lines, and get the video with the subtitles drawn in, plus
+the same lines as `srt` and `vtt`. The words light up as they are spoken.
+
+```python
+video = client.video_subtitles.create("clip.mp4", language="az")   # or youtube_url=...
+print(video.text, video.price)              # recognition is free
+
+# Correct the lines (always send all of them) and change the look:
+video.lines[0].text = "Salam, dostlar!"
+client.video_subtitles.update(video.id, lines=video.lines, revision=video.revision,
+                              style={**video.style, "preset": "box", "size": "L"})
+
+video = client.video_subtitles.preview(video.id)        # the first 20 seconds, free
+print(video.preview.url)
+
+client.video_subtitles.render(video.id, price=video.price)   # charges the balance
+client.video_subtitles.download(video.id, "subtitled.mp4")
+client.video_subtitles.download(video.id, "clip.srt", format="srt")
+```
+
+`client.video_subtitles.options()` lists the languages, looks, prices and limits. The first
+render includes a few more after changes (`video.renders_left`). Pass the `price` you have
+seen: if it is another one by now, nothing is charged and `ValidationError` is raised with
+`data["reason"] == "price_changed"`. Files are kept until `video.files_until`, a few days only.
+
+## Meeting minutes
+
+A summary, topics, decisions, tasks and open questions from a finished speech-to-text project:
+
+```python
+transcript = client.stt.recognize("meeting.mp3", language="az", speakers=3)
+
+meeting = client.meeting_minutes.get(transcript.project_id)
+print(meeting.quote.price)
+for speaker in meeting.speakers:
+    print(speaker.id, speaker.sample)       # their words, to tell who is who
+
+meeting = client.meeting_minutes.create(    # charges the balance when the minutes are ready
+    transcript.project_id,
+    rights=True,                            # see below
+    names={1: "Leyla", 2: "Orkhan"},
+    price=meeting.quote.price,
+)
+print(meeting.minutes.summary)
+for task in meeting.minutes.tasks:
+    print(task.what, task.who, task.due)
+
+client.meeting_minutes.download(transcript.project_id, "minutes.docx")   # or format="txt"
+```
+
+With `rights=True` you confirm that you may use the recording and that its participants know it
+is processed. `language=` writes the minutes in another language (`meeting.languages`).
+Correct them with `update()`: a list you send replaces the old one, and an item with its `id`
+keeps its place in the recording. A few repeats for the same recording are free
+(`meeting.quote.repeats_left`).
+
+When one of these two services is closed, `client.video_subtitles.enabled()` /
+`client.meeting_minutes.enabled()` is `False` and its other calls raise `NotFoundError`.
+
+## Coming soon
+
+These services are available in the web panel at [app.voices.az](https://app.voices.az) today
+and will come to the SDK later:
+
+- **Audio advert** - a finished audio spot from a short description.
+- **Audiobook** - a story read by several voices.
+- **Phone voice (IVR)** - the messages callers hear on your phone line.
+- **Voice by description** - describe a voice in words and get it.
+- **Website reader** - a player that reads the articles of your site aloud.
+
 ## Async
 
 `AsyncClient` has exactly the same methods, awaitable:
@@ -194,18 +289,25 @@ asyncio.run(main())
 
 The API bills at the same per-minute rates as the panel (`client.services.list()` shows
 them) and takes the money from the same balance (`client.account.balance()`).
+`client.services.get("dubbing")` also has your own rate (`customer_price`), how minutes are
+counted (`billing`: by the second with a minimum, or by whole minutes) and the rule that makes
+the further minutes of a dubbing project cheaper (`degressive`).
 
 | Call | Charges the balance |
 | --- | --- |
 | `tts.synthesize()`, `tts.generate()` | No |
 | `tts.export()`, `tts.download()` | **Yes**, on the first export of a project; exporting it again is free |
-| `stt.recognize()`, `stt.generate()` | **Yes**, when recognition starts |
+| `stt.recognize()`, `stt.generate()` | **Yes**, when the text is ready; the balance has to cover it at the start |
 | `stt.upload()`, `stt.export()`, `stt.download()` | No |
 | `dubbing.create()` | No |
 | `dubbing.preview()`, `dubbing.render()` | The first few per project are free, then each one is charged (`price` on the result) |
 | `dubbing.generate()` | **Yes**, the whole dub (plus the auto-emotion surcharge when it is on) |
-| `dubbing.regenerate_chunk()` | **Yes** (`price` on the result) |
+| `dubbing.regenerate_chunk()` | **Yes** once the dub is paid for (`price` on the result) |
 | `dubbing.export()`, `dubbing.download()` | No for dubs paid on `generate()` |
+| `video_subtitles.create()`, `recognise()`, `preview()`, `download()` | No |
+| `video_subtitles.render()` | **Yes**, `video.price`: the first render of a video and those beyond the included ones |
+| `meeting_minutes.create()` | **Yes**, when the minutes are ready; a few repeats are free |
+| `meeting_minutes.update()`, `download()` | No |
 
 When the balance is too low the call raises `InsufficientBalanceError` and nothing is
 charged or queued; `missing` tells how much to top up.
@@ -222,18 +324,18 @@ Every exception derives from `voices_az.VoicesError`:
 | `ConflictError`, `IdempotencyInProgressError` | 409 |
 | `ProjectExpiredError` | 410 - the project's files were deleted after the retention window (`project_id`, `expired_at`) |
 | `PayloadTooLargeError` | 413 - the file is over the upload limit |
-| `ValidationError` | 422 - invalid input; `errors` holds `{"field": ["message"]}` |
+| `ValidationError` | 422 - invalid input; `errors` holds `{"field": ["message"]}`, or `data["reason"]` says why the call was refused |
 | `InsufficientBalanceError` | 422 - `price`, `balance`, `missing`, `currency`, `project_id` (a `ValidationError`) |
 | `ContentPolicyError` | 422 - the text or result was refused by the content policy |
 | `RateLimitError` | 429 - `retry_after`, `limit`, `remaining` |
 | `ServerError` | 5xx |
 | `APIConnectionError`, `APITimeoutError` | the API could not be reached / the request timed out |
-| `JobFailedError` | a synthesis, recognition or dubbing run failed |
+| `JobFailedError` | a queued run failed; `result` is its last state |
 | `voices_az.TimeoutError` | a `wait` helper gave up; the run continues on the server |
 
 HTTP errors carry `status_code`, `type` (the API's stable `error.type` slug), `message`,
 `data` and the raw `body`. Messages are localised; pick their language with
-`Client(language="az" | "en" | "ru" | "tr")`, and branch on the class or `type`, not on the
+`Client(language="az" | "en" | "ru" | "tr" | "kk" | "ka")`, and branch on the class or `type`, not on the
 message.
 
 ```python
@@ -271,7 +373,8 @@ idempotency key there.
 - The API allows 60 requests a minute and 5000 a day per key.
 - Files are kept for 6 months after the last activity on a project (30 days for a dubbing
   project that was only previewed). Afterwards the project still exists but its file calls
-  raise `ProjectExpiredError` - download what you need in time.
+  raise `ProjectExpiredError` - download what you need in time. Videos with subtitles are kept
+  for a few days only (`video.files_until`).
 
 ## Configuration
 
@@ -293,7 +396,7 @@ calls any endpoint directly.
 ## Examples
 
 Runnable scripts in [`examples/`](examples): `tts_to_file.py`, `transcribe_file.py`,
-`dub_youtube.py`. Each reads `VOICES_API_KEY`.
+`dub_youtube.py`, `subtitle_video.py`, `meeting_minutes.py`. Each reads `VOICES_API_KEY`.
 
 ## Development
 

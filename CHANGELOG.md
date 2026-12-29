@@ -1,5 +1,49 @@
 # Changelog
 
+## 0.5.0 - 2026-12-29
+
+Two new services, and the already covered ones follow the Voices.az API of December 2026.
+
+Added:
+
+- `client.video_subtitles`: subtitles drawn on a video, and as `srt` / `vtt`. `create()`,
+  `update()`, `preview()`, `render()` (**charges the balance**), `download()`, `wait()`,
+  `recognise()`, `get()`, `list_videos()`, `delete()`, `options()`, `enabled()`.
+- `client.meeting_minutes`: a summary, topics, decisions, tasks and questions from a finished
+  speech-to-text project. `get()`, `create()` (**charges the balance** when the minutes are
+  ready), `update()`, `download()` (`docx`, `txt`), `wait()`, `options()`, `enabled()`.
+- Kazakh, Georgian and Tatar, for the services that have them:
+  `languages.list(service="text-to-speech")` and `languages.list(service="speech-to-text")`.
+  Their codes work in `client.tts`, `client.voices` and (Kazakh and Georgian) `client.stt`.
+  `Language.beta`.
+- `Voice.tier` (`standard` / `premium`, see `types.VoiceTier`), `Voice.character`,
+  `Voice.available` and `Voice.available_at`; `voices.list()`, `voices.page()` and
+  `voices.iter()` take `tier` and `character`.
+- `Service.customer_price`, `Service.billing` and `Service.degressive`.
+- `Transcript.no_speech`, `Transcript.unpaid` and `Segment.needs_check`.
+- `Synthesis.preview_seconds`; `DubbingStatus.error_code` and `DubbingStatus.message`.
+- `Client(language=...)` takes `kk` and `ka`.
+- Examples `subtitle_video.py` and `meeting_minutes.py`.
+
+Changed:
+
+- A language code is looked up in the list of the service it is used with, so a client that
+  uses several services may request `GET /languages` once for each of them.
+- `Service.prices` holds prices only: the new `degressive` rule of dubbing is in
+  `Service.degressive`.
+- Documentation: speech-to-text is charged when the text is ready, not when recognition
+  starts. The balance still has to cover it at the start.
+
+API notes, no SDK change needed:
+
+- Audio is billed by the second with a minimum for each paid action (`Service.billing`), no
+  longer by whole minutes.
+- While a premium voice cannot be offered, synthesis with it raises `ValidationError` with
+  `type == "premium_voice_unavailable"`; nothing is charged.
+
+Coming soon: audio advert, audiobook, phone voice (IVR), voice by description and website
+reader. They are available in the web panel today and are not in the SDK yet.
+
 ## 0.4.0 - 2026-12-09
 
 Follows the Voices.az API update of 2026-12-09: the audio of a text-to-speech run can be
